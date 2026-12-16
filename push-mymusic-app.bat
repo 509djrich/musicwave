@@ -20,7 +20,7 @@ git remote add origin https://github.com/509djrich/musicwave.git
 echo.
 echo Pushing to https://github.com/509djrich/musicwave.git
 echo A browser sign-in may pop up - approve it.
-git push -u origin main
+git push -u --force origin main
 if errorlevel 1 (
   echo.
   echo Push failed. Screenshot this window and send it.
