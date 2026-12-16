@@ -1,0 +1,30 @@
+{
+  "name": "mymusic-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MyMusic native wrapper (Android + iOS) for https://musicwave.treblesagacrafts.com",
+  "scripts": {
+    "sync": "cap sync",
+    "android": "cap open android",
+    "ios": "cap open ios",
+    "assets": "capacitor-assets generate --android --ios",
+    "apk:debug": "cd android && ./gradlew assembleDebug",
+    "aab:release": "cd android && ./gradlew bundleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/app": "latest",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/filesystem": "latest",
+    "@capacitor/ios": "^9.2.0",
+    "@capacitor/network": "latest",
+    "@capacitor/share": "latest",
+    "@capacitor/splash-screen": "latest",
+    "@capacitor/status-bar": "latest",
+    "@capgo/capacitor-media-session": "^9.0.1"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "latest",
+    "@capacitor/cli": "^9.2.0"
+  }
+}
