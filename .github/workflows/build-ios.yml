@@ -1,0 +1,71 @@
+name: Build iOS IPA (unsigned)
+
+# Builds an UNSIGNED iOS .ipa on a GitHub macOS runner — no Mac needed.
+# The IPA is not signed by Apple, so it cannot go to the App Store or
+# TestFlight as-is. Sideload it with AltStore/SideStore (free Apple ID,
+# re-signs on install, refresh every 7 days) — see README "iPhone app".
+# Runs on every push, and can also be started by hand from the Actions tab
+# ("Build iOS IPA (unsigned)" -> "Run workflow").
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Check out the project
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js (LTS)
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install npm packages
+        run: npm ci || npm install
+
+      - name: Add iOS platform if missing
+        run: |
+          if [ ! -d ios/App/App.xcodeproj ]; then
+            npx cap add ios
+          else
+            echo "ios/ platform already present"
+          fi
+
+      - name: Sync Capacitor (iOS)
+        run: npx cap sync ios
+
+      - name: Build unsigned archive
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/MyMusic.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            archive
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="$RUNNER_TEMP/MyMusic.xcarchive/Products/Applications/App.app"
+          test -d "$APP_PATH"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP_PATH" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP"
+          zip -qry MyMusic-unsigned.ipa Payload
+          ls -lh MyMusic-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: mymusic-unsigned-ipa
+          path: ${{ runner.temp }}/MyMusic-unsigned.ipa
+          if-no-files-found: error
