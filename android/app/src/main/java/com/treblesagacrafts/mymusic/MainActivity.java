@@ -21,6 +21,7 @@ public class MainActivity extends BridgeActivity {
         try {
             getBridge().getWebView().getSettings()
                 .setMediaPlaybackRequiresUserGesture(false);
+                getBridge().getWebView().setOffscreenPreRaster(true); // v1.2 keep media pipeline warm screen-off
         } catch (Exception ignored) {}
         // Android 13+: the mediaPlayback foreground-service notification
         // (lock-screen controls) needs POST_NOTIFICATIONS granted.
