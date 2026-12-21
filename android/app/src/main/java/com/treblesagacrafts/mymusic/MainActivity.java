@@ -213,13 +213,13 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    protected void onResume() {
+    public void onResume() {
         super.onResume();
         if (duckEnabled && playback == null) requestFocus();
     }
 
     @Override
-    protected void onDestroy() {
+    public void onDestroy() {
         // Do not stop the service: native playback continues screen-off
         // and after the activity is destroyed. Unbind only.
         try { if (bindRequested) unbindService(connection); } catch (Exception ignored) {}
