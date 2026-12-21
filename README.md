@@ -111,33 +111,86 @@ Copy that APK to the phone and tap it (allow "install unknown apps" once).
 
 ## Build the iPhone app
 
-Needs a **Mac with Xcode 27** (Capacitor 9 targets iOS 16+). This project
-was scaffolded on Linux — the iOS project is complete and synced, but
-**it cannot be compiled on Linux/Windows**; Xcode only runs on macOS.
-Options: a Mac, a borrowed Mac, or a cloud Mac / CI (e.g. Codemagic,
-GitHub Actions macOS runners, Capgo cloud build).
+The iOS platform is already in this project (`ios/`, bundle ID
+`com.treblesagacrafts.mymusic`, iOS 16+, background audio on). It was
+scaffolded on Linux — compiling needs Xcode, which only runs on macOS.
+You do **not** need a Mac: GitHub Actions builds it for you.
+
+### Easiest: GitHub Actions unsigned IPA (no Mac, free)
+
+This project includes `.github/workflows/build-ios.yml`. It runs on a
+GitHub macOS runner on every push (or by hand: Actions → **Build iOS
+IPA (unsigned)** → Run workflow), syncs Capacitor, archives with
+`CODE_SIGNING_ALLOWED=NO`, and uploads a **mymusic-unsigned-ipa**
+artifact. Download it from the finished run and unzip to get
+`MyMusic-unsigned.ipa`.
+
+Unsigned means Apple has not signed it — iPhones will not install it
+by tapping it. Sideload it instead:
+
+- **AltStore** (altstore.io) or **SideStore** (sidestore.io): install
+  the store app on the iPhone using your free Apple ID, then open the
+  `.ipa` in it. It re-signs MyMusic with your Apple ID on install.
+- Free Apple ID signing **expires after 7 days**. AltStore refreshes
+  automatically when the phone is on the same Wi-Fi as the computer
+  running AltServer; SideStore refreshes on-device with its VPN
+  trick. If it lapses, just refresh/reinstall — data/settings stay.
+- Free accounts are limited to 3 sideloaded apps at a time.
+
+That is the full native app: background audio, lock-screen controls,
+Connect transfers play without a tap. Site updates still ship
+instantly (the app loads the live site); only native/plugin changes
+need a new IPA.
+
+### Build locally on a Mac
+
+Needs a **Mac with Xcode 27** (Capacitor 9 targets iOS 16+):
 
 ```bash
 npm install
-npx cap sync
+npx cap sync ios
 npx cap open ios          # opens Xcode
 ```
 
-In Xcode: select the **App** target → Signing & Capabilities → pick your
-team (bundle ID `com.treblesagacrafts.mymusic`), confirm **Background
-Modes → Audio** is ticked, then Product → Archive → Distribute.
+In Xcode: select the **App** target → Signing & Capabilities → pick
+your team (bundle ID `com.treblesagacrafts.mymusic`), confirm
+**Background Modes → Audio** is ticked, then run on your iPhone.
+Free Apple ID = 7-day signing, same as sideloading.
 
-### Publish to the App Store
+### TestFlight / App Store (paid, signed)
 
-- **Apple Developer Program: $99/year.**
-- TestFlight first: upload the archive, invite testers by email/link.
-- App Review notes: this is a personal music library streaming from the
-  owner's server — provide a **demo account** with music in it, and
-  explain background audio (music keeps playing with screen locked).
-  Apple guideline 4.2 ("minimum functionality") is the usual risk for
-  website wrappers; the native media controls, background audio, splash
-  and offline page are the native functionality to point at. A private
-  TestFlight-only distribution avoids review for family/friends use.
+This needs the **Apple Developer Program: $99/year**. Nothing here is
+faked — the unsigned workflow above cannot produce a store build.
+Exact steps once enrolled:
+
+1. In the Apple Developer portal, register App ID
+   `com.treblesagacrafts.mymusic` with Background Modes (audio).
+2. Create an **Apple Distribution** certificate and an **App Store**
+   provisioning profile for that App ID (Xcode → Settings → Accounts
+   → Manage Certificates, or the portal). Export the certificate as
+   a password-protected `.p12`.
+3. In App Store Connect, create the MyMusic app record (same bundle
+   ID) and an **App Store Connect API key** (Users and Access →
+   Integrations → App Store Connect API; note Issuer ID + Key ID,
+   download the `.p8` once).
+4. For CI signing, add these GitHub repo secrets (Settings → Secrets
+   and variables → Actions): `APPLE_CERTIFICATE_P12_BASE64`,
+   `APPLE_CERTIFICATE_PASSWORD`, `APPLE_PROVISIONING_PROFILE_BASE64`,
+   `APPLE_TEAM_ID`, `APP_STORE_CONNECT_KEY_ID`,
+   `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8`.
+   A signed workflow then imports the cert/profile into a temporary
+   keychain, archives with manual signing, exports with
+   `xcodebuild -exportArchive` (method `app-store-connect`), and
+   uploads with `xcrun altool` / `notarytool` tooling or Fastlane.
+   Ask before building that workflow — it is only worth it once the
+   developer account exists.
+5. TestFlight first: upload the signed archive, invite testers by
+   email/link (internal testers skip review; external need a beta
+   review). App Review notes: personal music library streaming from
+   the owner's server — provide a **demo account** with music in it,
+   explain background audio. Guideline 4.2 ("minimum functionality")
+   is the usual risk for website wrappers; point at native media
+   controls, background audio, splash, and the offline page.
 
 ## Updating
 
@@ -156,5 +209,5 @@ Modes → Audio** is ticked, then Product → Archive → Distribute.
 | PWA install (both phones) | Free, works today |
 | Android APK on your own phone | Free |
 | Google Play publishing | $25 one-time |
-| iPhone on your own phone (Xcode, 7-day signing) | Free with a Mac |
+| iPhone on your own phone (unsigned IPA + AltStore/SideStore, 7-day refresh) | Free, no Mac needed |
 | App Store / TestFlight | $99/year Apple Developer |

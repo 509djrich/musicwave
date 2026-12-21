@@ -6,7 +6,9 @@
     "url": "https://musicwave.treblesagacrafts.com",
     "cleartext": false,
     "errorPath": "offline.html",
-    "allowNavigation": ["musicwave.treblesagacrafts.com"]
+    "allowNavigation": [
+      "musicwave.treblesagacrafts.com"
+    ]
   },
   "android": {
     "allowMixedContent": false,
@@ -32,6 +34,9 @@
     "StatusBar": {
       "style": "DARK",
       "backgroundColor": "#0a0a0c"
+    },
+    "MediaSession": {
+      "foregroundService": "always"
     }
   }
 }
