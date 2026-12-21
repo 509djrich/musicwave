@@ -2,6 +2,8 @@
 
 Capacitor 9 wrapper around the live MyMusic site:
 **https://musicwave.treblesagacrafts.com**
+## App v1.4 — native playback
+ExoPlayer + MediaSessionService (`PlaybackService`) owns the queue so songs auto-advance with the screen off; the WebView only syncs queue/controls via the `MyMusicNative` JS bridge (cookies forwarded for stream auth). Duck-instead-of-pause honoured natively. Site v1.12.9+ required; older sites just use the WebView player.
 
 - App name: **MyMusic**
 - Bundle / application ID: **com.treblesagacrafts.mymusic**
