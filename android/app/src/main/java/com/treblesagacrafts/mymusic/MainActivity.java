@@ -25,7 +25,7 @@ import java.util.ArrayDeque;
 import java.util.Queue;
 
 /**
- * App v1.4: JS bridge to the native ExoPlayer PlaybackService.
+ * App v1.5: JS bridge to the native ExoPlayer PlaybackService.
  * Screen-off auto-advance is owned by the service; this activity only
  * forwards queue/controls and relays state events back into the page.
  * The old WebView duck bridge remains as the fallback player path.
@@ -126,7 +126,7 @@ public class MainActivity extends BridgeActivity {
 
     public class NativeBridge {
         @JavascriptInterface
-        public String nativePing() { return "1.4"; }
+        public String nativePing() { return "1.5"; }
 
         @JavascriptInterface
         public void setDuckEnabled(boolean enabled) {
@@ -216,6 +216,10 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         if (duckEnabled && playback == null) requestFocus();
+        // Rebind to a still-playing service (activity recreated) and
+        // re-emit state so the page icon/progress reconcile at once.
+        ensureService();
+        if (playback != null) playback.emitCurrentState();
     }
 
     @Override

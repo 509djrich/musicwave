@@ -21,12 +21,27 @@ import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.session.MediaSession;
+import androidx.media3.session.DefaultMediaNotification;
 import androidx.media3.session.MediaSessionService;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import android.os.Handler;
+import android.os.Looper;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -62,6 +77,23 @@ public class PlaybackService extends MediaSessionService {
     private boolean duckingNow = false;
     private boolean resumeOnGain = false;
     private String lastError = null;
+    // v1.5 Connect heartbeat: JS is frozen screen-off, so the service
+    // itself publishes native state (and picks up simple commands)
+    // every 10s while playing. Template supplied by JS in setQueue.
+    private JSONObject connectTemplate = null;
+    private String connectCookie = "";
+    private long connectSeq = 0;
+    private String pendingAckId = "";
+    private final Map<String, byte[]> artworkCache = new HashMap<>();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService netExec = Executors.newSingleThreadExecutor();
+    private final Runnable connectBeat = new Runnable() {
+        @Override public void run() {
+            publishConnectState();
+            if (player != null && (player.isPlaying() || player.getPlayWhenReady()))
+                mainHandler.postDelayed(this, 10000);
+        }
+    };
 
     private final AudioManager.OnAudioFocusChangeListener focusListener = change -> {
         if (player == null) return;
@@ -95,9 +127,9 @@ public class PlaybackService extends MediaSessionService {
     public void onCreate() {
         super.onCreate();
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
-        httpHeaders.put("User-Agent", "MyMusic-Android/1.4");
+        httpHeaders.put("User-Agent", "MyMusic-Android/1.5");
         DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
-            .setUserAgent("MyMusic-Android/1.4")
+            .setUserAgent("MyMusic-Android/1.5")
             .setDefaultRequestProperties(httpHeaders)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000)
@@ -118,6 +150,7 @@ public class PlaybackService extends MediaSessionService {
             @Override public void onMediaItemTransition(@Nullable MediaItem item, int reason) {
                 lastError = null;
                 emitState("transition");
+                fetchArtworkForCurrent();
             }
             @Override public void onIsPlayingChanged(boolean isPlaying) { emitState("playing"); }
             @Override public void onPlaybackStateChanged(int state) {
@@ -135,6 +168,16 @@ public class PlaybackService extends MediaSessionService {
         Intent open = new Intent(this, MainActivity.class);
         PendingIntent sessionActivity = PendingIntent.getActivity(this, 0, open,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        // Explicit Media3 notification (title/artist/art/controls/
+        // progress on lock screen). The Capgo plugin's always-on
+        // generic "MyMusic is running" service is disabled in
+        // capacitor.config (duringPlayback) so it cannot shadow this.
+        DefaultMediaNotification.Provider notificationProvider =
+            new DefaultMediaNotification.Provider(this);
+        notificationProvider.setChannelId("mymusic_playback");
+        notificationProvider.setChannelName("Playback");
+        notificationProvider.setSmallIcon(android.R.drawable.ic_media_play);
+        setMediaNotificationProvider(notificationProvider);
         session = new MediaSession.Builder(this, player)
             .setSessionActivity(sessionActivity)
             .build();
@@ -162,6 +205,8 @@ public class PlaybackService extends MediaSessionService {
 
     @Override
     public void onDestroy() {
+        mainHandler.removeCallbacks(connectBeat);
+        netExec.shutdownNow();
         abandonFocus();
         if (session != null) { session.release(); session = null; }
         if (player != null) { player.release(); player = null; }
@@ -174,7 +219,13 @@ public class PlaybackService extends MediaSessionService {
         try {
             JSONObject o = new JSONObject(json);
             String cookie = o.optString("cookie", "");
-            if (!cookie.isEmpty()) httpHeaders.put("Cookie", cookie);
+            if (!cookie.isEmpty()) { httpHeaders.put("Cookie", cookie); connectCookie = cookie; }
+            JSONObject ct = o.optJSONObject("connect");
+            if (ct != null) {
+                connectTemplate = ct;
+                JSONObject cst = ct.optJSONObject("state");
+                if (cst != null) connectSeq = Math.max(connectSeq, cst.optLong("state_seq", 0));
+            }
             String ua = o.optString("userAgent", "");
             if (!ua.isEmpty()) httpHeaders.put("User-Agent", ua);
             duckEnabled = o.optBoolean("duckEnabled", duckEnabled);
@@ -185,10 +236,19 @@ public class PlaybackService extends MediaSessionService {
             List<MediaItem> mediaItems = new ArrayList<>();
             for (int i = 0; i < items.length(); i++) {
                 JSONObject it = items.getJSONObject(i);
+                String title = it.optString("title", "");
+                String artist = it.optString("artist", "");
+                String album = it.optString("album", "");
                 MediaMetadata.Builder meta = new MediaMetadata.Builder()
-                    .setTitle(it.optString("title", ""))
-                    .setArtist(it.optString("artist", ""))
-                    .setAlbumTitle(it.optString("album", ""));
+                    .setTitle(title)
+                    .setDisplayTitle(title)
+                    .setArtist(artist)
+                    .setSubtitle(artist)
+                    .setAlbumTitle(album)
+                    .setDescription(album)
+                    .setIsPlayable(true);
+                long durMs = (long) (it.optDouble("duration", 0) * 1000);
+                if (durMs > 0) meta.setDurationMs(durMs);
                 String cover = it.optString("cover", "");
                 if (!cover.isEmpty()) meta.setArtworkUri(Uri.parse(cover));
                 mediaItems.add(new MediaItem.Builder()
@@ -214,14 +274,16 @@ public class PlaybackService extends MediaSessionService {
                 player.pause();
             }
             emitState("queue");
+            scheduleConnectBeat(300);
+            fetchArtworkForCurrent();
         } catch (Exception e) {
             lastError = "queue: " + e.getMessage();
             emitState("error");
         }
     }
 
-    public void play() { requestFocus(); if (player != null) player.play(); emitState("playing"); }
-    public void pause() { resumeOnGain = false; if (player != null) player.pause(); emitState("playing"); }
+    public void play() { requestFocus(); if (player != null) player.play(); emitState("playing");  scheduleConnectBeat(300); }
+    public void pause() { resumeOnGain = false; if (player != null) player.pause(); emitState("playing");  scheduleConnectBeat(300); }
     public void next() { if (player != null && player.hasNextMediaItem()) { requestFocus(); player.seekToNextMediaItem(); player.play(); } emitState("transition"); }
     public void previous() { if (player != null) { requestFocus(); player.seekToPreviousMediaItem(); player.play(); } emitState("transition"); }
     public void seekTo(long posMs) { if (player != null) player.seekTo(Math.max(0, posMs)); emitState("seek"); }
@@ -230,6 +292,7 @@ public class PlaybackService extends MediaSessionService {
         if (player != null) { player.pause(); player.clearMediaItems(); }
         abandonFocus();
         emitState("stopped");
+        publishConnectState();
     }
     public void setVolume(float v) { userVolume = Math.max(0, Math.min(1, v)); applyVolume(); }
     public void setSpeed(float s) { if (player != null) player.setPlaybackSpeed(Math.max(0.25f, Math.min(3f, s))); }
@@ -248,7 +311,7 @@ public class PlaybackService extends MediaSessionService {
         try {
             JSONObject o = new JSONObject();
             o.put("native", true);
-            o.put("version", "1.4");
+            o.put("version", "1.5");
             if (player == null) { o.put("playing", false); return o.toString(); }
             MediaItem item = player.getCurrentMediaItem();
             long trackId = 0; int jsIndex = -1;
@@ -311,6 +374,192 @@ public class PlaybackService extends MediaSessionService {
                 audioManager.abandonAudioFocus(focusListener);
         } catch (Exception ignored) {}
     }
+
+    private void fetchArtworkForCurrent() {
+        // Cover URLs need the login cookie; the system artwork loader
+        // has none, so lock-screen art stayed blank. Fetch bytes here
+        // (with cookie) and embed as artworkData on the current item.
+        if (player == null) return;
+        MediaItem item = player.getCurrentMediaItem();
+        if (item == null || item.mediaMetadata == null
+                || item.mediaMetadata.artworkUri == null
+                || item.mediaMetadata.artworkData != null) return;
+        final String url = item.mediaMetadata.artworkUri.toString();
+        final int index = player.getCurrentMediaItemIndex();
+        final String mediaId = item.mediaId;
+        byte[] cached = artworkCache.get(url);
+        if (cached != null) { applyArtwork(index, mediaId, cached); return; }
+        final String cookie = connectCookie;
+        netExec.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                if (!cookie.isEmpty()) conn.setRequestProperty("Cookie", cookie);
+                conn.setRequestProperty("User-Agent", "MyMusic-Android/1.5");
+                if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return;
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                try (InputStream in = conn.getInputStream()) {
+                    byte[] buf = new byte[16384]; int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        if (out.size() > 2_000_000) return; // sanity cap
+                    }
+                }
+                byte[] bytes = out.toByteArray();
+                if (bytes.length == 0) return;
+                mainHandler.post(() -> {
+                    artworkCache.put(url, bytes);
+                    if (artworkCache.size() > 12) artworkCache.clear();
+                    applyArtwork(index, mediaId, bytes);
+                });
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
+
+    private void applyArtwork(int index, String mediaId, byte[] bytes) {
+        if (player == null || index < 0 || index >= player.getMediaItemCount()) return;
+        MediaItem cur = player.getMediaItemAt(index);
+        if (cur == null || (mediaId != null && !mediaId.equals(cur.mediaId))) return;
+        if (cur.mediaMetadata != null && cur.mediaMetadata.artworkData != null) return;
+        MediaMetadata meta = (cur.mediaMetadata == null
+                ? new MediaMetadata.Builder()
+                : cur.mediaMetadata.buildUpon())
+            .setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+            .build();
+        player.replaceMediaItem(index, cur.buildUpon().setMediaMetadata(meta).build());
+    }
+
+    private void scheduleConnectBeat(long delayMs) {
+        mainHandler.removeCallbacks(connectBeat);
+        mainHandler.postDelayed(connectBeat, delayMs);
+    }
+
+    private void publishConnectState() {
+        final JSONObject tpl = connectTemplate;
+        if (tpl == null || player == null) return;
+        final String stateJson;
+        try {
+            JSONObject base = tpl.optJSONObject("state");
+            if (base == null) return;
+            JSONObject st = new JSONObject(base.toString());
+            JSONObject cur = new JSONObject(stateJson());
+            long now = System.currentTimeMillis();
+            st.put("qIndex", cur.optInt("jsIndex", st.optInt("qIndex", 0)));
+            st.put("track_id", cur.optLong("trackId", 0));
+            st.put("position", cur.optDouble("position", 0));
+            st.put("duration", cur.optDouble("duration", st.optDouble("duration", 0)));
+            boolean playing = cur.optBoolean("playing", false) || cur.optBoolean("playWhenReady", false);
+            if (cur.optBoolean("ended", false)) playing = false;
+            st.put("playing", playing);
+            st.put("native", true);
+            st.put("visible", false);
+            st.put("mirroring", false);
+            st.put("heartbeat_at", now);
+            st.put("updated_at", now);
+            st.put("state_seq", ++connectSeq);
+            if (st.optLong("claim_at", 0) == 0 && playing) st.put("claim_at", now);
+            // Title/artist from current media metadata.
+            MediaItem item = player.getCurrentMediaItem();
+            if (item != null && item.mediaMetadata != null) {
+                if (item.mediaMetadata.title != null) st.put("title", item.mediaMetadata.title.toString());
+                if (item.mediaMetadata.artist != null) st.put("artist", item.mediaMetadata.artist.toString());
+            }
+            stateJson = st.toString();
+        } catch (Exception e) { return; }
+        final String endpoint = tpl.optString("endpoint", "");
+        if (endpoint.isEmpty()) return;
+        final String csrf = tpl.optString("csrf", "");
+        final String deviceKey = tpl.optString("device_key", "");
+        final String deviceName = tpl.optString("device_name", "Android phone");
+        final String deviceType = tpl.optString("device_type", "phone");
+        final String platform = tpl.optString("platform", "Android");
+        final String cookie = connectCookie;
+        final String ack = pendingAckId; pendingAckId = "";
+        netExec.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                StringBuilder body = new StringBuilder();
+                appendForm(body, "csrf", csrf);
+                appendForm(body, "device_key", deviceKey);
+                appendForm(body, "device_name", deviceName);
+                appendForm(body, "device_type", deviceType);
+                appendForm(body, "platform", platform);
+                appendForm(body, "wait", "0");
+                if (!ack.isEmpty()) appendForm(body, "ack_command_id", ack);
+                appendForm(body, "state", stateJson);
+                conn = (HttpURLConnection) new URL(endpoint).openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+                if (!cookie.isEmpty()) conn.setRequestProperty("Cookie", cookie);
+                conn.setRequestProperty("User-Agent", "MyMusic-Android/1.5");
+                byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+                try (OutputStream os = conn.getOutputStream()) { os.write(bytes); }
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) return;
+                StringBuilder resp = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(
+                        new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line; while ((line = br.readLine()) != null) resp.append(line);
+                }
+                JSONObject d = new JSONObject(resp.toString());
+                JSONArray cmds = d.optJSONArray("commands");
+                if (cmds != null && cmds.length() > 0) {
+                    mainHandler.post(() -> applyConnectCommands(cmds));
+                }
+            } catch (Exception ignored) {
+                // Best-effort: next beat / JS wake republishes.
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
+
+    private static void appendForm(StringBuilder body, String key, String value) throws Exception {
+        if (body.length() > 0) body.append('&');
+        body.append(URLEncoder.encode(key, "UTF-8")).append('=')
+            .append(URLEncoder.encode(value == null ? "" : value, "UTF-8"));
+    }
+
+    private void applyConnectCommands(JSONArray cmds) {
+        // Simple transport commands land natively screen-off.
+        // transfer/play_queue need JS queue resolution: leave them
+        // for JS on wake (do not ack those here).
+        for (int i = 0; i < cmds.length(); i++) {
+            JSONObject cmd = cmds.optJSONObject(i);
+            if (cmd == null) continue;
+            String type = cmd.optString("type", "");
+            JSONObject p = cmd.optJSONObject("payload");
+            boolean handled = true;
+            switch (type) {
+                case "play": play(); break;
+                case "pause": pause(); break;
+                case "toggle":
+                    if (player != null && (player.isPlaying() || player.getPlayWhenReady())) pause();
+                    else play();
+                    break;
+                case "next": next(); break;
+                case "prev": previous(); break;
+                case "seek": seekTo((long) ((p == null ? 0 : p.optDouble("position", 0)) * 1000)); break;
+                case "volume": setVolume((float) (p == null ? userVolume : p.optDouble("volume", userVolume))); break;
+                case "shuffle": case "repeat":
+                    // Play order is JS-precomputed; JS applies on wake.
+                    handled = false; break;
+                default: handled = false; break;
+            }
+            if (handled) pendingAckId = String.valueOf(cmd.optLong("id", 0));
+        }
+        scheduleConnectBeat(300);
+    }
+
+    public void emitCurrentState() { emitState("resume"); scheduleConnectBeat(100); }
 
     private void emitState(String event) {
         StateListener l = listener;

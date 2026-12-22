@@ -36,7 +36,7 @@
       "backgroundColor": "#0a0a0c"
     },
     "MediaSession": {
-      "foregroundService": "always"
+      "foregroundService": "duringPlayback"
     }
   }
 }
