@@ -90,8 +90,7 @@ public class PlaybackService extends MediaSessionService {
     private final Runnable connectBeat = new Runnable() {
         @Override public void run() {
             publishConnectState();
-            if (player != null && (player.isPlaying() || player.getPlayWhenReady()))
-                mainHandler.postDelayed(this, 10000);
+            mainHandler.postDelayed(this, 5000); // always: PC cast commands land paused/background
         }
     };
 
