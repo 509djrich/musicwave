@@ -224,8 +224,9 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
-        // Do not stop the service: native playback continues screen-off
-        // and after the activity is destroyed. Unbind only.
+        // Richard rule: closing app stops music. Screen-off keeps playing
+        // (activity not destroyed then); swipe-close/finish stops service.
+        if (isFinishing() && playback != null) playback.stopPlayback();
         try { if (bindRequested) unbindService(connection); } catch (Exception ignored) {}
         super.onDestroy();
     }
