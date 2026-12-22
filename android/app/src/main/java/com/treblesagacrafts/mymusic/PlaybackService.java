@@ -180,6 +180,7 @@ public class PlaybackService extends MediaSessionService {
         session = new MediaSession.Builder(this, player)
             .setSessionActivity(sessionActivity)
             .build();
+        addSession(session); // required: publishes lock-screen/notification
     }
 
     @Nullable
