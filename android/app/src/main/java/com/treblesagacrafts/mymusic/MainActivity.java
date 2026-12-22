@@ -162,6 +162,7 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
+        @JavascriptInterface public void nativeSetConnect(String json){try{JSONObject o=new JSONObject(json);String c=CookieManager.getInstance().getCookie(o.optString("origin","https://musicwave.treblesagacrafts.com"));withService(()->playback.setConnectTemplate(json,c));}catch(Exception ignored){}}
         @JavascriptInterface public void nativePlay() { withService(() -> playback.play()); }
         @JavascriptInterface public void nativePause() { withService(() -> playback.pause()); }
         @JavascriptInterface public void nativeNext() { withService(() -> playback.next()); }
