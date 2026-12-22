@@ -21,7 +21,7 @@ import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.session.MediaSession;
-import androidx.media3.session.DefaultMediaNotification;
+import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSessionService;
 
 import org.json.JSONArray;
@@ -172,11 +172,12 @@ public class PlaybackService extends MediaSessionService {
         // progress on lock screen). The Capgo plugin's always-on
         // generic "MyMusic is running" service is disabled in
         // capacitor.config (duringPlayback) so it cannot shadow this.
-        DefaultMediaNotification.Provider notificationProvider =
-            new DefaultMediaNotification.Provider(this);
-        notificationProvider.setChannelId("mymusic_playback");
-        notificationProvider.setChannelName("Playback");
-        notificationProvider.setSmallIcon(android.R.drawable.ic_media_play);
+        DefaultMediaNotificationProvider notificationProvider =
+            new DefaultMediaNotificationProvider.Builder(this)
+                .setChannelId("mymusic_playback")
+                .setChannelName("Playback")
+                .setSmallIcon(android.R.drawable.ic_media_play)
+                .build();
         setMediaNotificationProvider(notificationProvider);
         session = new MediaSession.Builder(this, player)
             .setSessionActivity(sessionActivity)
