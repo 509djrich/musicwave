@@ -552,6 +552,30 @@ public class PlaybackService extends MediaSessionService {
                 case "shuffle": case "repeat":
                     // Play order is JS-precomputed; JS applies on wake.
                     handled = false; break;
+                case "transfer": case "play_queue": {
+                    JSONObject st=p==null?null:p.optJSONObject("state");
+                    JSONArray q=st==null?null:st.optJSONArray("queue");
+                    if(q==null||q.length()==0){handled=false;break;}
+                    try{
+                      JSONObject tpl=connectTemplate;String ep=tpl==null?"":tpl.optString("endpoint","");
+                      String base=ep.replaceAll("api\\.php.*$","");
+                      JSONObject payload=new JSONObject();JSONArray items=new JSONArray();
+                      int qi=Math.max(0,Math.min(q.length()-1,st.optInt("qIndex",0)));
+                      JSONArray durs=st.optJSONArray("queue_durations");
+                      for(int j=qi;j<Math.min(q.length(),qi+100);j++){
+                        JSONObject it=new JSONObject();long id=q.optLong(j);
+                        it.put("id",id);it.put("jsIndex",j);it.put("url",base+"stream.php?id="+id);
+                        it.put("title",j==qi?st.optString("title",""):"");it.put("artist",j==qi?st.optString("artist",""):"");
+                        it.put("duration",durs==null?0:durs.optDouble(j,0));items.put(it);
+                      }
+                      payload.put("items",items);payload.put("startIndex",0);
+                      payload.put("position",st.optDouble("position",0));payload.put("autoplay",true);
+                      payload.put("repeat",st.optInt("repeat",0));payload.put("volume",st.optDouble("volume",userVolume));
+                      if(tpl!=null)payload.put("connect",tpl);
+                      setQueue(payload.toString());
+                    }catch(Exception e){handled=false;}
+                    break;
+                }
                 default: handled = false; break;
             }
             if (handled) pendingAckId = String.valueOf(cmd.optLong("id", 0));
