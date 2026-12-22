@@ -175,7 +175,6 @@ public class PlaybackService extends MediaSessionService {
         DefaultMediaNotificationProvider notificationProvider =
             new DefaultMediaNotificationProvider.Builder(this)
                 .setChannelId("mymusic_playback")
-                .setSmallIcon(android.R.drawable.ic_media_play)
                 .build();
         setMediaNotificationProvider(notificationProvider);
         session = new MediaSession.Builder(this, player)
