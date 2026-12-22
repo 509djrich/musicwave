@@ -462,7 +462,7 @@ public class PlaybackService extends MediaSessionService {
             st.put("heartbeat_at", now);
             st.put("updated_at", now);
             st.put("state_seq", ++connectSeq);
-            if (st.optLong("claim_at", 0) == 0 && playing) st.put("claim_at", now);
+            if (playing) st.put("claim_at", now);
             // Title/artist from current media metadata.
             MediaItem item = player.getCurrentMediaItem();
             if (item != null && item.mediaMetadata != null) {
