@@ -571,7 +571,7 @@ public class PlaybackService extends MediaSessionService {
                       payload.put("items",items);payload.put("startIndex",0);
                       payload.put("position",st.optDouble("position",0));payload.put("autoplay",true);
                       payload.put("repeat",st.optInt("repeat",0));payload.put("volume",st.optDouble("volume",userVolume));
-                      if(tpl!=null)payload.put("connect",tpl);
+                      if(tpl!=null){JSONObject ns=new JSONObject(st.toString());ns.put("native",true);ns.put("playing",true);tpl.put("state",ns);payload.put("connect",tpl);}
                       setQueue(payload.toString());
                     }catch(Exception e){handled=false;}
                     break;
