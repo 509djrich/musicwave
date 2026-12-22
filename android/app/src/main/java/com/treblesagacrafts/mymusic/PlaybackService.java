@@ -281,6 +281,7 @@ public class PlaybackService extends MediaSessionService {
         }
     }
 
+    public void setConnectTemplate(String json,String cookie){try{connectTemplate=new JSONObject(json);if(cookie!=null&&!cookie.isEmpty())connectCookie=cookie;scheduleConnectBeat(100);}catch(Exception ignored){}}
     public void play() { requestFocus(); if (player != null) player.play(); emitState("playing");  scheduleConnectBeat(300); }
     public void pause() { resumeOnGain = false; if (player != null) player.pause(); emitState("playing");  scheduleConnectBeat(300); }
     public void next() { if (player != null && player.hasNextMediaItem()) { requestFocus(); player.seekToNextMediaItem(); player.play(); } emitState("transition"); }
