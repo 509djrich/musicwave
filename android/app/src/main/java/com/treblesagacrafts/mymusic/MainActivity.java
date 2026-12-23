@@ -13,7 +13,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.webkit.CookieManager;
+import android.view.KeyEvent;
 import android.webkit.JavascriptInterface;
+import android.widget.Toast;
 import androidx.activity.EdgeToEdge;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -35,6 +37,16 @@ public class MainActivity extends BridgeActivity {
     private AudioFocusRequest focusRequest;
     private volatile boolean duckEnabled = false;
     private volatile float duckLevel = 0.2f;
+
+    // Hardware volume keys -> remote Connect player (Spotify Connect
+    // behaviour). Site JS publishes state via setRemoteVolumeState();
+    // while active, volume keys step the REMOTE volume and are
+    // consumed so phone media volume does not change.
+    private volatile boolean remoteVolumeActive = false;
+    private volatile float remoteVolume = 0.9f;
+    private volatile String remoteVolumeName = "";
+    private Toast volumeToast;
+    private long volumeToastAt = 0;
 
     private PlaybackService playback;
     private boolean bindRequested = false;
@@ -126,7 +138,14 @@ public class MainActivity extends BridgeActivity {
 
     public class NativeBridge {
         @JavascriptInterface
-        public String nativePing() { return "1.5"; }
+        public String nativePing() { return "1.6"; }
+
+        @JavascriptInterface
+        public void setRemoteVolumeState(boolean active, float volume, String name) {
+            remoteVolumeActive = active;
+            remoteVolume = Math.max(0f, Math.min(1f, volume));
+            remoteVolumeName = name != null ? name : "";
+        }
 
         @JavascriptInterface
         public void setDuckEnabled(boolean enabled) {
@@ -211,6 +230,44 @@ public class MainActivity extends BridgeActivity {
             ActivityCompat.requestPermissions(
                 this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1001);
         }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int code = event.getKeyCode();
+        if ((code == KeyEvent.KEYCODE_VOLUME_UP
+                || code == KeyEvent.KEYCODE_VOLUME_DOWN)
+                && remoteVolumeActive) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                float step = (code == KeyEvent.KEYCODE_VOLUME_UP ? 1f : -1f) / 15f;
+                remoteVolume = Math.max(0f, Math.min(1f, remoteVolume + step));
+                final String js = "window.__mmStepRemoteVolume&&"
+                    + "__mmStepRemoteVolume(" + step + ")";
+                try {
+                    getBridge().getWebView().evaluateJavascript(js, null);
+                } catch (Exception ignored) {}
+                showRemoteVolumeToast();
+            }
+            return true; // consume DOWN and UP: no phone volume change
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private void showRemoteVolumeToast() {
+        long now = System.currentTimeMillis();
+        if (now - volumeToastAt < 400 && volumeToast != null) {
+            // Reuse the visible toast, just update its text.
+        } else {
+            volumeToastAt = now;
+        }
+        String label = (remoteVolumeName.isEmpty() ? "computer" : remoteVolumeName)
+            + " volume " + Math.round(remoteVolume * 100) + "%";
+        if (volumeToast == null) {
+            volumeToast = Toast.makeText(this, label, Toast.LENGTH_SHORT);
+        } else {
+            volumeToast.setText(label);
+        }
+        volumeToast.show();
     }
 
     @Override
